@@ -44,6 +44,12 @@ and letting a frame arrive a quarter gap early delivered 30.0 and 59.7–60.0, w
 frames closer than three quarters of the gap. `razerMinFrameGapMs()` is the gap; how a sender
 keeps it is the sender's choice, and this is the choice that works.
 
+The loss is worse in a browser engine, where a timer asked for 33.33 ms fires every 33:
+Electron 44 delivered 16.5 Hz from a 30 Hz loop at a 30 Hz cap, and 29.1 with the schedule.
+One limit remains. A renderer slightly FASTER than the cap creeps early on the schedule until
+a frame is refused, and if the late frame after it restarts the schedule instead of banking
+the lateness, the sender settles below the cap: 54.2 Hz from a 62.5 Hz loop at a 60 Hz cap.
+
 **Run a stop-test more than once.** On the H6056 a single run per rate ranked 60 Hz as
 slower than 40; twenty-six more runs, across two transports, did not. A fixture whose settle time scatters needs
 repeats before one rate is called worse than another.
