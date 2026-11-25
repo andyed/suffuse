@@ -59,10 +59,11 @@ read its silence as evidence the channel is unreal.
    H805D strips (read at commit `1eec3c5`, 2026-11-09). It is the only source here for
    that SKU, and two of its notes disagree with what this project measured on other
    SKUs — see "H805D reports" below. Its figures are streaming slot counts, which its
-   own source says are not physical LED counts. On 2026-11-11 the app was run against
-   this project's lamps (H608B, H612B, H16C0, H61D3, H6056); the dated rows in the
-   evidence table come from that bench, and the counts went back upstream as
-   [pull request #1](https://github.com/SaarthurR/govee-lights-app/pull/1).
+   own source says are not physical LED counts. On 2026-11-11 and 2026-11-12 the app
+   was run against this project's lamps (H608B, H612B, H16C0, H61D3, H6056, H610A);
+   the dated rows in the evidence table come from that bench, and the counts landed
+   upstream in [pull request #1](https://github.com/SaarthurR/govee-lights-app/pull/1)
+   (merged 2026-11-14).
 
 A survey by the enable-packet fingerprint (base64 `uwABsQEK`, 2026-08-15) found ~36
 public files implementing this channel. None pair it with typed tools, write gates,
@@ -114,7 +115,8 @@ probes exactly this with an 86-LED frame at every load.
 | Back-to-back `colorwc` and `brightness` are dropped too | Same bench, `devStatus` read back from five lamps after an add-then-set burst: no gap, 1 of 5 lamps matched what was sent; 0.12 s, 3 of 5; 0.25 s, 3 of 5 then 5 of 5 | Verified as a loss; small n. A gap helps and is not sufficient: read `devStatus` back and resend |
 | A single enable re-sent while frames are streaming does not black out the H608B, H612B, H16C0 or H61D3 | Hardware, 2026-11-11: one enable to each lamp mid-stream at 12 Hz (mode `0x01`); webcam frames 0.4 s and 2.4 s later were unchanged | Verified, these SKUs. The H805D blackout report is not reproduced on any SKU here |
 | H6056 Flow Plus bars address 12 slots, 6 per bar. Sent 6, each colour is stretched over two segments; sent 24, the bars go dark | Hardware, 2026-11-11, webcam (fw 1.00.16, mode `0x01`): one-hot walk at count 12, each slot differenced against a baseline frame taken just before it. Every slot lit exactly one bar; slots 0-5 stepped across one bar and 6-11 across the other, six distinct ordered positions each. One lit slot at 12 was half as wide as one lit slot at 6. The mined SignalRGB total is 6. Capture and numbers: [device-evidence.md](device-evidence.md) | Verified count; in `RAZER_PROFILES`. `maxHz` 40 is the lower figure, not a measured ceiling: a one-run-per-rate camera stop-test read 60 Hz as 0.3 s late, and repeated runs the same day did not (medians 0.41 s at 40 Hz, 0.39 s at 60), while showing the bars' settle time is erratic at every rate, 0.13 to 1.43 s. No eye-watched stop, so `frameHz` is null. The second SKU, after the H805D report, where a short frame stretches instead of going dark |
-| govee-lights-app's encoder (mode `0x00`, 12 Hz, enable once) drives the H608B, H612B, H16C0, H61D3 and H6056 per-LED once it has their counts | Hardware, 2026-11-11, the app at commit `1eec3c5` plus a command gap and the counts, webcam | Verified here. Its bench is no longer H805D-only |
+| govee-lights-app's encoder (mode `0x00`, 12 Hz, enable once) drives the H608B, H612B, H16C0, H61D3, H6056, and H610A per-LED once it has their counts | Hardware, 2026-11-11 and 2026-11-12, the app at commit `1eec3c5` plus a command gap and the counts, webcam and eye | Verified here. Its bench is no longer H805D-only |
+| H610A Glide Lively Wall Light renders 24 alternating red/blue blocks at count 24 despite both `govee.supportRazer: false` and `signalrgb.supportRazer: false` | Hardware, 2026-11-12 (Wi-Fi fw 2.06.02, through govee-lights-app): red and blue alternating one per slot showed 24 clean blocks by eye, matching SignalRGB's `ledCount: 24`. Extends the H612B rule to SignalRGB's negative flag as well | Eye-checked, not yet one-hot discrete-chase verified. In `RAZER_PROFILES` as `verified: false`, `frameHz: null`, `maxHz: 20` (qualification-contract rate) until a one-hot chase and stop-test run |
 | H619A takes 20 colour slots | govee-lights-app, citing OpenRGB's model table; its authors did not test it on hardware | Reported, **unverified**. `assets/device-portfolio.json` carries a SignalRGB `ledCount` of 30 for the same SKU, so the two community sources disagree |
 
 ## H805D reports — what to check before driving one

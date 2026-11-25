@@ -7,7 +7,7 @@ description: Control Govee lighting through a capability-safe MCP server and Age
 
 Use this Skill with the local MCP server as the two agent-facing parts of Govee lighting control. The Skill supplies the workflow and judgment; MCP supplies the typed tools and runtime gates. Inspect the installed device, translate intent into a small `LightScore`, compile it deterministically against advertised capabilities, preview the resulting operations, and perform writes only when the user explicitly requested a device change. The CLI is shared infrastructure beneath both surfaces; perceptual palette authoring is optional.
 
-The current execution provider is Govee's documented Developer Platform. Provider-specific MCP tools retain `govee_` names until another provider is implemented. This is an unofficial community project and is not affiliated with or endorsed by Govee.
+Suffuse currently ships three Govee transports under one contract: Govee's documented Developer Platform (cloud), keyless LAN (`colorwc` and per-LED `razer`), and optional keyless Bluetooth LE (one-shot). Provider-specific MCP tools retain `govee_` names until another provider is implemented. This is an unofficial community project and is not affiliated with or endorsed by Govee.
 
 ## Follow the control workflow
 

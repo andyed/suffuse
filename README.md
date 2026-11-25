@@ -37,10 +37,11 @@ run.
 
 | Without a key | With a key |
 | --- | --- |
-| Validate `LightScore` documents | Discover the account's supported Govee devices |
-| List bundled optional palettes | Inspect capabilities reported by the installed unit and firmware |
-| Compile and test against fixtures | Read current queryable state and native or DIY scene catalogs |
-| Inspect MCP metadata and install the Agent Skill | Compile against live hardware, then apply or restore when separately authorized |
+| Validate `LightScore` documents and list bundled optional palettes | Discover the account's supported Govee devices |
+| Compile and test against fixtures | Inspect capabilities reported by the installed unit and firmware |
+| Scan, paint per-LED/solid, hold, release, and restore over LAN | Read current cloud state and native or DIY scene catalogs |
+| Scan and run one-shot power/colour/brightness over Bluetooth LE | Compile against live cloud capabilities, then apply or restore when separately authorized |
+| Inspect MCP metadata and install the Agent Skill | Merge cloud inventory with LAN scans in `govee_inspect_household` |
 
 The key authenticates Govee cloud access; it does **not** enable physical writes
 by itself. Suffuse still requires its server-level write switch, confirmation on
@@ -323,7 +324,7 @@ pixels despite Govee's own database saying `supportRazer: 0`). See
 | Wire | Status | What it gives you |
 | --- | --- | --- |
 | Cloud Platform API | Supported, needs a [Govee Developer key](https://developer.govee.com/) | Device/scene inspection, capability-aware compile, apply, restore — one-shot and rate-limited |
-| LAN (`colorwc` + `razer`) | Supported, **keyless** | Whole-device color and per-LED painting on profiled fixtures; 260 of the 371 portfolio SKUs advertise LAN support |
+| LAN (`colorwc` + `razer`) | Supported, **keyless** | Whole-device color and per-LED painting on profiled fixtures; 269 of the 371 portfolio SKUs advertise LAN support |
 | Bluetooth LE | Supported, **keyless**, one-shot | Power, colour, brightness on BLE-reachable lamps — the only local path to the H6009 class; needs the optional `@stoprocent/noble` dependency |
 
 **Where the effort goes.** Suffuse's centre of gravity is the keyless LAN
@@ -454,13 +455,15 @@ shared on r/Govee. It and Suffuse now trade evidence in both directions:
 
 - **From it:** the only bench notes Suffuse has for the H805D, recorded in the
   evidence table as reported, not reproduced.
-- **To it:** run against Suffuse's reference lamps on 2026-11-11, it drove five
-  more models per-LED once given their counts (H608B, H612B, H16C0, H61D3,
-  H6056). Those counts, two fixes found along the way, and a `models.json` drawn
-  from Suffuse's [device portfolio](references/device-portfolio.md) are proposed
-  there in [pull request #1](https://github.com/SaarthurR/govee-lights-app/pull/1):
-  bulb counts for 101 models, each marked tested or untested with its source,
-  and a switch so an owner can try an unconfirmed count and report what it did.
+- **To it:** run against Suffuse's reference lamps on 2026-11-11 and 2026-11-12,
+  it drove six more models per-LED once given their counts (H608B, H612B, H16C0,
+  H61D3, H6056, and H610A at 24 slots). Those counts, two fixes found along the
+  way, and a `models.json` drawn from Suffuse's
+  [device portfolio](references/device-portfolio.md) landed upstream in
+  [pull request #1](https://github.com/SaarthurR/govee-lights-app/pull/1)
+  (merged 2026-11-14): bulb counts for 101 models, each marked tested or untested
+  with its source, and a switch so an owner can try an unconfirmed count and
+  report what it did.
 
 Most of that table is unconfirmed, and two entries that were checked were wrong
 in ways that still lit the fixture. If you confirm or correct a count, in either

@@ -93,10 +93,11 @@ ways, and neither failure looked like one:
 
 Both passed a glance. That is the case for rule 3 and for the qualification contract
 above, and it is why this table is published as candidates for owners to check rather
-than held back until someone has measured all of it. The same counts are offered for
-checking in [govee-lights-app](https://github.com/SaarthurR/govee-lights-app/pull/1)
-(`models.json`, with a switch to try an untested model and a report form). A count
-corrected there belongs here too, as an `ourHardware` entry or a named outside report.
+than held back until someone has measured all of it. The same counts landed upstream
+in [govee-lights-app](https://github.com/SaarthurR/govee-lights-app/pull/1)
+(`models.json`, with a switch to try an untested model and a report form, merged
+2026-11-14). A count corrected there belongs here too, as an `ourHardware` entry or a
+named outside report.
 
 ## Known upstream disagreement
 

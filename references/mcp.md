@@ -1,6 +1,6 @@
 # MCP surface
 
-`mcp/server.mjs` is a local stdio MCP server built with the official MCP v2 TypeScript SDK. It exposes focused tools for palette listing, score validation, device and household inspection, scene discovery, compilation, apply, receipt-evidence inspection, and restore.
+`mcp/server.mjs` is a local stdio MCP server built with the official MCP v2 TypeScript SDK. It exposes fourteen focused tools for palette listing, score validation, device and household inspection, scene discovery, compilation, cloud apply/restore, receipt-evidence inspection, keyless LAN scan/paint/release, and optional keyless BLE scan/set.
 
 The server is the stable agent-facing authoring and safety facade, not a new device transport for its own sake. Existing Govee MCP servers and the mature `govee2mqtt` bridge are compared in [ecosystem.md](ecosystem.md). Keep tool and `LightScore` contracts independent of the execution provider so an opt-in MQTT or LAN backend can be added later without changing agent workflows.
 
