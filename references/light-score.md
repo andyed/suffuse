@@ -35,7 +35,7 @@ A `LightScore` is the portable authored intent. It contains no API key or stable
 - `look.brightness`: Optional integer from 0 through 100.
 - `look.palette`: For gradients, an exact name from the selected palette catalog.
 - `look.bands`: Alternatively, 3-5 ordered inline bands. Each band has `color` as `#RRGGBB`, an optional positive `weight`, and an optional positive `lightness`.
-- `band.lightness`: Relative lightness for spatial hierarchy. `1` leaves a band alone; above 1 makes it a focus, below 1 makes it ground. **Conserved**: the factors are normalized to a weighted mean of 1 before they are applied, so lightness taken from one band is returned to the others and the fixture's overall level stays at `look.brightness`. Composes with all three band sources — catalog palette, recipe, or inline bands.
+- `band.lightness` / `recipe.lightness` / `look.lightness`: Relative lightness for spatial hierarchy. `1` leaves a band alone; above 1 makes it a focus, below 1 makes it ground. **Conserved**: the factors are normalized to a weighted mean of 1 before they are applied, so lightness taken from one band is returned to the others and the fixture's overall level stays at `look.brightness`. Composes with all three band sources — inline bands (`band.lightness`), recipes (`recipe.lightness`), or a top-level `look.lightness` array across any band source including catalog palettes.
 - `look.recipe`: Alternatively, a sequential OKLCH palette recipe as specified in [palettes.md](palettes.md). Use exactly one of `look.palette`, `look.bands`, or `look.recipe`.
 - `look.color`: Required for a solid look as `#RRGGBB`.
 - `look.scene`: Required for a scene look. Match an advertised scene option name.

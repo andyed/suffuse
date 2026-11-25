@@ -8,6 +8,7 @@ import {
   devicesFromDocument,
   mergeDeviceCapabilities,
   redactPlan,
+  restoreOperationsFromState,
   segmentArrayLimits,
   segmentIndices,
   selectDevice,
@@ -285,4 +286,120 @@ test('apply refuses fixture data even when a write flag is supplied', async () =
     assert.match(error.stderr, /fixture-write-blocked/);
     return true;
   });
+});
+
+test('compileLightScore skips look and brightness when power is off', async () => {
+  const devices = devicesFromDocument(await fixture('segmented-device.json'));
+  const score = await fixture('dusk-gradient.score.json');
+  score.power = 'off';
+  const plan = compileLightScore(score, devices[0]);
+  assert.equal(plan.executionMode, 'power-off');
+  assert.equal(plan.operations.length, 1);
+  assert.equal(plan.operations[0].label, 'power:off');
+  assert.equal(plan.operations[0].payload.capability.value, 0);
+});
+
+test('restoreOperationsFromState handles CCT-vs-RGB, empty values, and power-off order', async () => {
+  const devices = devicesFromDocument(await fixture('solid-device.json'));
+  const device = devices[0];
+
+  // CCT mode: colorRgb is 0 (black), colorTemperatureK is 3600, brightness is 60, power is on.
+  const cctOps = restoreOperationsFromState(device, {
+    payload: {
+      capabilities: [
+        { type: 'devices.capabilities.color_setting', instance: 'colorRgb', state: { value: 0 } },
+        { type: 'devices.capabilities.color_setting', instance: 'colorTemperatureK', state: { value: 3600 } },
+        { type: 'devices.capabilities.range', instance: 'brightness', state: { value: 60 } },
+        { type: 'devices.capabilities.on_off', instance: 'powerSwitch', state: { value: 1 } }
+      ]
+    }
+  });
+  assert.deepEqual(
+    cctOps.map(op => [op.payload.capability.instance, op.payload.capability.value]),
+    [['powerSwitch', 1], ['colorTemperatureK', 3600], ['brightness', 60]]
+  );
+
+  // RGB mode with inactive empty/zero Kelvin.
+  const rgbOps = restoreOperationsFromState(device, {
+    payload: {
+      capabilities: [
+        { type: 'devices.capabilities.color_setting', instance: 'colorTemperatureK', state: { value: '' } },
+        { type: 'devices.capabilities.color_setting', instance: 'colorRgb', state: { value: 0xff8040 } },
+        { type: 'devices.capabilities.on_off', instance: 'powerSwitch', state: { value: 1 } }
+      ]
+    }
+  });
+  assert.deepEqual(
+    rgbOps.map(op => [op.payload.capability.instance, op.payload.capability.value]),
+    [['powerSwitch', 1], ['colorRgb', 0xff8040]]
+  );
+
+  // Originally powered off: do not wake the lamp with color/brightness first.
+  const offOps = restoreOperationsFromState(device, {
+    payload: {
+      capabilities: [
+        { type: 'devices.capabilities.color_setting', instance: 'colorRgb', state: { value: 0xff0000 } },
+        { type: 'devices.capabilities.range', instance: 'brightness', state: { value: 80 } },
+        { type: 'devices.capabilities.on_off', instance: 'powerSwitch', state: { value: 0 } }
+      ]
+    }
+  });
+  assert.deepEqual(
+    offOps.map(op => [op.payload.capability.instance, op.payload.capability.value]),
+    [['powerSwitch', 0]]
+  );
+});
+
+test('conserved lightness composes with recipes and preserves safeguards and gamut diagnostics', () => {
+  const score = materializePaletteScore({
+    version: 1,
+    name: 'Shaded recipe',
+    target: { sku: 'H608B' },
+    look: {
+      kind: 'gradient',
+      brightness: 45,
+      recipe: {
+        topology: 'sequential',
+        space: 'oklch',
+        anchors: ['#24134F', '#F2A65A'],
+        huePath: 'shorter',
+        bands: 4,
+        lightness: [0.8, 1.4, 1.0, 0.8],
+        safeguards: { adjacentSimilarity: 'off', cvdCollapse: 'off' }
+      }
+    }
+  }, {});
+  assert.ok(score.look.paletteDiagnostics.lightness);
+  assert.deepEqual(score.look.paletteDiagnostics.lightness.factors, [0.8, 1.4, 1.0, 0.8]);
+  assert.ok(Array.isArray(score.look.paletteDiagnostics.gamutMappedBands));
+  assert.equal(score.look.paletteDiagnostics.warnings.some(w => w.code === 'cvd-collapse'), false);
+  assert.deepEqual(score.look.recipe.lightness, [0.8, 1.4, 1.0, 0.8]);
+});
+
+test('conserved lightness composes with catalog palettes via look.lightness', () => {
+  const catalog = {
+    version: 2,
+    palettes: [{
+      name: 'dusk',
+      description: 'test',
+      bands: [
+        { color: '#24134F', weight: 1 },
+        { color: '#6D245F', weight: 1 },
+        { color: '#D05B58', weight: 1 },
+        { color: '#F2A65A', weight: 1 }
+      ]
+    }]
+  };
+  const score = materializePaletteScore({
+    version: 1,
+    name: 'Shaded catalog',
+    target: { sku: 'H608B' },
+    look: {
+      kind: 'gradient',
+      palette: 'dusk',
+      lightness: [0.7, 1.5, 1.0, 0.8]
+    }
+  }, catalog);
+  assert.ok(score.look.paletteDiagnostics.lightness.conserved);
+  assert.deepEqual(score.look.paletteDiagnostics.lightness.factors, [0.7, 1.5, 1.0, 0.8]);
 });

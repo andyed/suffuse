@@ -54,6 +54,9 @@ function validateBands(bands, label) {
     if (band?.weight !== undefined && (!Number.isFinite(band.weight) || band.weight <= 0)) {
       throw new GoveeSkillError(`${label} band ${index + 1} weight must be positive`, 'invalid-palette');
     }
+    if (band?.lightness !== undefined && (!Number.isFinite(band.lightness) || band.lightness <= 0)) {
+      throw new GoveeSkillError(`${label} band ${index + 1} lightness must be positive`, 'invalid-palette');
+    }
   });
 }
 
@@ -87,6 +90,12 @@ export function validatePaletteRecipe(recipe, label = 'Palette recipe') {
     if (!Array.isArray(recipe.weights) || recipe.weights.length !== recipe.bands
       || recipe.weights.some(weight => !Number.isFinite(weight) || weight <= 0)) {
       throw new GoveeSkillError(`${label} weights must contain one positive number per band`, 'invalid-palette');
+    }
+  }
+  if (recipe.lightness !== undefined) {
+    if (!Array.isArray(recipe.lightness) || recipe.lightness.length !== recipe.bands
+      || recipe.lightness.some(value => !Number.isFinite(value) || value <= 0)) {
+      throw new GoveeSkillError(`${label} lightness must contain one positive number per band`, 'invalid-palette');
     }
   }
   if (!['free', 'rising', 'falling'].includes(recipe.lightnessCurve ?? 'free')) {
@@ -250,6 +259,7 @@ export function compilePaletteRecipe(recipeInput, label = 'Palette recipe') {
   const bands = rawColors.map((color, index) => {
     const band = { color: formatHex(mapToRgb(color)).toUpperCase() };
     if (recipe.weights) band.weight = recipe.weights[index];
+    if (recipe.lightness) band.lightness = recipe.lightness[index];
     return band;
   });
   const diagnostics = diagnosePaletteBands(bands, recipe);
@@ -274,7 +284,8 @@ export function compilePaletteRecipe(recipeInput, label = 'Palette recipe') {
         adjacentSimilarity: recipe?.safeguards?.adjacentSimilarity ?? 'warn',
         cvdCollapse: recipe?.safeguards?.cvdCollapse ?? 'warn'
       },
-      ...(recipe.weights ? { weights: [...recipe.weights] } : {})
+      ...(recipe.weights ? { weights: [...recipe.weights] } : {}),
+      ...(recipe.lightness ? { lightness: [...recipe.lightness] } : {})
     },
     diagnostics
   };
@@ -355,13 +366,6 @@ export function materializePaletteScore(scoreInput, catalog) {
     else score.look.bands = structuredClone(palette.bands);
   }
 
-  // Authored lightness rides on the RESOLVED bands, so it composes with all three sources —
-  // a catalog palette, a recipe, or inline bands — rather than only with hand-written swatches.
-  // A recipe carries lightness on its own band list; preserve it across resolution.
-  const authoredLightness = Array.isArray(score.look.bands)
-    ? score.look.bands.map(band => band?.lightness)
-    : null;
-
   if (recipe) {
     const resolved = compilePaletteRecipe(recipe, hasPalette ? `Palette ${score.look.palette} recipe` : 'LightScore recipe');
     score.look.recipe = resolved.recipe;
@@ -371,20 +375,35 @@ export function materializePaletteScore(scoreInput, catalog) {
     score.look.paletteDiagnostics = diagnosePaletteBands(score.look.bands);
   }
 
-  if (authoredLightness && authoredLightness.length === score.look.bands.length) {
-    score.look.bands = score.look.bands.map((band, index) => (
-      authoredLightness[index] === undefined ? band : { ...band, lightness: authoredLightness[index] }
-    ));
+  // Authored lightness composes with all three band sources: inline `band.lightness`,
+  // `recipe.lightness`, or a top-level `look.lightness` array (which overrides per-band
+  // factors on catalog palettes and recipes alike).
+  if (score.look.lightness !== undefined) {
+    if (!Array.isArray(score.look.lightness) || score.look.lightness.length !== score.look.bands.length
+      || score.look.lightness.some(value => !Number.isFinite(value) || value <= 0)) {
+      throw new GoveeSkillError('look.lightness must contain one positive number per band', 'invalid-score');
+    }
+    score.look.bands = score.look.bands.map((band, index) => ({ ...band, lightness: score.look.lightness[index] }));
   }
 
   const shaded = applyConservedLightness(score.look.bands);
   if (shaded.diagnostic) {
+    const prior = score.look.paletteDiagnostics;
     score.look.bands = shaded.bands;
     // Re-diagnose AFTER shading: adjacent distance and CVD collapse are properties of the
-    // colours actually sent, and lightness changes both. Diagnosing the pre-shade bands
-    // would clear a gradient whose shaded form collapses.
+    // colours actually sent, and lightness changes both. Preserve recipe safeguards,
+    // gamut-mapping evidence, and re-evaluated curve warnings.
+    const post = diagnosePaletteBands(score.look.bands, score.look.recipe ?? undefined);
+    if (prior?.gamutMappedBands) {
+      post.gamutMappedBands = prior.gamutMappedBands;
+      const gamutWarning = prior.warnings?.find(warning => warning.code === 'gamut-mapped');
+      if (gamutWarning) post.warnings.push(gamutWarning);
+    }
+    if (score.look.recipe) {
+      curveWarnings(score.look.bands.map(band => band.color), score.look.recipe, post.warnings);
+    }
     score.look.paletteDiagnostics = {
-      ...diagnosePaletteBands(score.look.bands),
+      ...post,
       lightness: shaded.diagnostic
     };
     if (!shaded.diagnostic.conserved) {

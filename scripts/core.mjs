@@ -310,75 +310,83 @@ export function compileLightScore(scoreInput, device) {
   const warnings = [];
   let executionMode = score.look.kind;
 
-  if (score.look.kind === 'gradient') {
-    const segmentColor = capability(device, TYPES.segment, 'segmentedColorRgb');
-    const domain = segmentIndices(segmentColor);
-    if (segmentColor && domain.indices.length) {
-      const partitions = partitionSegments(domain.indices, score.look.bands);
-      const limits = segmentArrayLimits(segmentColor);
-      if (capability(device, TYPES.toggle, 'gradientToggle')) {
-        operations.push(controlOperation(
-          device,
-          TYPES.toggle,
-          'gradientToggle',
-          1,
-          'gradient:on'
-        ));
-      }
-      score.look.bands.forEach((band, index) => {
-        const chunks = chunkSegments(partitions[index], limits);
-        chunks.forEach((segment, chunkIndex) => {
-          const suffix = chunks.length > 1 ? `:part:${chunkIndex + 1}` : '';
+  if (score.power === 'off') {
+    const power = capability(device, TYPES.power, 'powerSwitch');
+    if (!power) throw new GoveeSkillError('Device does not advertise power control', 'unsupported-power');
+    executionMode = 'power-off';
+    warnings.push('power is off; look and brightness operations were skipped.');
+    operations.push(controlOperation(device, TYPES.power, 'powerSwitch', 0, 'power:off'));
+  } else {
+    if (score.look.kind === 'gradient') {
+      const segmentColor = capability(device, TYPES.segment, 'segmentedColorRgb');
+      const domain = segmentIndices(segmentColor);
+      if (segmentColor && domain.indices.length) {
+        const partitions = partitionSegments(domain.indices, score.look.bands);
+        const limits = segmentArrayLimits(segmentColor);
+        if (capability(device, TYPES.toggle, 'gradientToggle')) {
           operations.push(controlOperation(
             device,
-            TYPES.segment,
-            'segmentedColorRgb',
-            { segment, rgb: rgbInteger(band.color) },
-            `gradient-band:${index + 1}${suffix}`
+            TYPES.toggle,
+            'gradientToggle',
+            1,
+            'gradient:on'
           ));
+        }
+        score.look.bands.forEach((band, index) => {
+          const chunks = chunkSegments(partitions[index], limits);
+          chunks.forEach((segment, chunkIndex) => {
+            const suffix = chunks.length > 1 ? `:part:${chunkIndex + 1}` : '';
+            operations.push(controlOperation(
+              device,
+              TYPES.segment,
+              'segmentedColorRgb',
+              { segment, rgb: rgbInteger(band.color) },
+              `gradient-band:${index + 1}${suffix}`
+            ));
+          });
         });
-      });
-    } else {
-      const reason = segmentColor
-        ? 'segmentedColorRgb was advertised without a safe segment domain'
-        : 'segmentedColorRgb was not advertised';
-      let fallbackOperation = null;
-      for (const fallback of score.fallback ?? []) {
-        if (fallback === 'scene' && text(score.look.fallbackScene)) {
-          fallbackOperation = sceneOperation(device, score.look.fallbackScene);
-          if (fallbackOperation) {
-            executionMode = 'scene-fallback';
+      } else {
+        const reason = segmentColor
+          ? 'segmentedColorRgb was advertised without a safe segment domain'
+          : 'segmentedColorRgb was not advertised';
+        let fallbackOperation = null;
+        for (const fallback of score.fallback ?? []) {
+          if (fallback === 'scene' && text(score.look.fallbackScene)) {
+            fallbackOperation = sceneOperation(device, score.look.fallbackScene);
+            if (fallbackOperation) {
+              executionMode = 'scene-fallback';
+              break;
+            }
+          }
+          if (fallback === 'solid' && capability(device, TYPES.color, 'colorRgb')) {
+            fallbackOperation = controlOperation(
+              device,
+              TYPES.color,
+              'colorRgb',
+              rgbInteger(representativeGradientColor(score.look.bands)),
+              'solid-fallback'
+            );
+            executionMode = 'solid-fallback';
             break;
           }
         }
-        if (fallback === 'solid' && capability(device, TYPES.color, 'colorRgb')) {
-          fallbackOperation = controlOperation(
-            device,
-            TYPES.color,
-            'colorRgb',
-            rgbInteger(representativeGradientColor(score.look.bands)),
-            'solid-fallback'
-          );
-          executionMode = 'solid-fallback';
-          break;
-        }
+        if (!fallbackOperation) throw new GoveeSkillError(`${reason}; no declared fallback compiled`, 'unsupported-gradient');
+        warnings.push(reason);
+        operations.push(fallbackOperation);
       }
-      if (!fallbackOperation) throw new GoveeSkillError(`${reason}; no declared fallback compiled`, 'unsupported-gradient');
-      warnings.push(reason);
-      operations.push(fallbackOperation);
+    } else if (score.look.kind === 'solid') {
+      if (!capability(device, TYPES.color, 'colorRgb')) {
+        throw new GoveeSkillError('Device does not advertise colorRgb', 'unsupported-solid');
+      }
+      operations.push(controlOperation(device, TYPES.color, 'colorRgb', rgbInteger(score.look.color), 'solid-color'));
+    } else {
+      const operation = sceneOperation(device, score.look.scene, score.look.sceneInstance);
+      if (!operation) throw new GoveeSkillError('Requested scene is not advertised by the selected device', 'unsupported-scene');
+      operations.push(operation);
     }
-  } else if (score.look.kind === 'solid') {
-    if (!capability(device, TYPES.color, 'colorRgb')) {
-      throw new GoveeSkillError('Device does not advertise colorRgb', 'unsupported-solid');
-    }
-    operations.push(controlOperation(device, TYPES.color, 'colorRgb', rgbInteger(score.look.color), 'solid-color'));
-  } else {
-    const operation = sceneOperation(device, score.look.scene, score.look.sceneInstance);
-    if (!operation) throw new GoveeSkillError('Requested scene is not advertised by the selected device', 'unsupported-scene');
-    operations.push(operation);
-  }
 
-  prependCommonOperations(score, device, operations);
+    prependCommonOperations(score, device, operations);
+  }
   const paletteDiagnostics = score?.look?.paletteDiagnostics ?? null;
   if (Array.isArray(paletteDiagnostics?.warnings)) {
     warnings.push(...paletteDiagnostics.warnings.map(warning => `Palette: ${warning.message}`));
@@ -437,16 +445,38 @@ export function restoreOperationsFromState(device, stateDocument) {
     : Array.isArray(stateDocument?.data?.capabilities)
       ? stateDocument.data.capabilities
       : [];
-  const operations = [];
+  const captured = new Map();
   for (const item of states) {
     const type = text(item?.type);
     const instance = text(item?.instance);
-    const value = item?.state?.value;
-    if (!RESTORABLE.has(`${type}:${instance}`) || value === undefined || value === null) continue;
-    operations.push(controlOperation(device, type, instance, value, `restore:${instance}`));
+    const raw = item?.state?.value;
+    if (!RESTORABLE.has(`${type}:${instance}`) || raw === undefined || raw === null || raw === '') continue;
+    const numeric = Number(raw);
+    if (!Number.isFinite(numeric)) continue;
+    captured.set(instance, { type, instance, value: numeric });
   }
-  const order = { colorRgb: 1, colorTemperatureK: 1, brightness: 2, powerSwitch: 3 };
-  operations.sort((a, b) => (order[a.payload.capability.instance] ?? 0) - (order[b.payload.capability.instance] ?? 0));
+
+  // If the lamp was powered off, only restore power off — sending color or
+  // brightness to an off Govee device wakes it up first.
+  const power = captured.get('powerSwitch');
+  if (power && power.value === 0) {
+    return [controlOperation(device, power.type, power.instance, 0, 'restore:powerSwitch')];
+  }
+
+  // CCT-mode lamps report colorRgb: 0 alongside a positive colorTemperatureK;
+  // RGB-mode lamps often report colorTemperatureK: 0. Prefer positive Kelvin,
+  // drop zero Kelvin, and never replay black RGB (0) as a restore target.
+  const kelvin = captured.get('colorTemperatureK');
+  const rgb = captured.get('colorRgb');
+  const hasKelvin = kelvin && kelvin.value > 0;
+  const hasRgb = !hasKelvin && rgb && rgb.value > 0;
+
+  const operations = [];
+  if (power) operations.push(controlOperation(device, power.type, power.instance, power.value, 'restore:powerSwitch'));
+  if (hasKelvin) operations.push(controlOperation(device, kelvin.type, kelvin.instance, kelvin.value, 'restore:colorTemperatureK'));
+  if (hasRgb) operations.push(controlOperation(device, rgb.type, rgb.instance, rgb.value, 'restore:colorRgb'));
+  const brightness = captured.get('brightness');
+  if (brightness) operations.push(controlOperation(device, brightness.type, brightness.instance, brightness.value, 'restore:brightness'));
   return operations;
 }
 
