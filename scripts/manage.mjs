@@ -45,6 +45,10 @@ function parseArgs(argv) {
       continue;
     }
     const key = token.slice(2);
+    if (key === 'help') {
+      args.help = true;
+      continue;
+    }
     const value = argv[index + 1];
     if (!value || value.startsWith('--')) throw new GoveeSkillError(`Missing value for --${key}`, 'invalid-arguments');
     args[key] = value;
@@ -152,9 +156,10 @@ async function doctor(args) {
   try {
     await Promise.all([
       access(join(source, 'node_modules', '@modelcontextprotocol', 'server', 'package.json')),
-      access(join(source, 'node_modules', 'culori', 'package.json'))
+      access(join(source, 'node_modules', 'culori', 'package.json')),
+      access(join(source, 'node_modules', 'zod', 'package.json'))
     ]);
-    checks.runtimeDependencies = { ok: true, packages: ['@modelcontextprotocol/server', 'culori'] };
+    checks.runtimeDependencies = { ok: true, packages: ['@modelcontextprotocol/server', 'culori', 'zod'] };
   } catch {
     checks.runtimeDependencies = { ok: false, action: 'Run npm install in the skill repository.' };
   }
@@ -198,7 +203,7 @@ async function mcpConfig(args) {
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   const command = args._[0];
-  if (!command || ['help', '-h'].includes(command)) {
+  if (args.help || !command || ['help', '-h'].includes(command)) {
     process.stdout.write(`${usage()}\n`);
     return;
   }

@@ -8,7 +8,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  assertIpv4,
   assertRazerEncoderSane,
+  assertSubnetPrefix,
   bandsToPixels,
   chromaGamma,
   clampHoldSeconds,
@@ -228,7 +230,34 @@ test('razer frame gap follows the SKU cap, and an unprofiled SKU has none', () =
   assert.equal(razerMinFrameGapMs('H608B'), 1000 / 60);
   assert.equal(razerMinFrameGapMs('h612b'), 25);
   assert.equal(razerMinFrameGapMs('H6047'), 1000 / 30);
+  assert.equal(razerMinFrameGapMs('H610A'), 1000 / 20);
   assert.equal(razerMinFrameGapMs(RAZER_PROFILES.H16C0), 25);
   assert.equal(razerMinFrameGapMs({ pixels: 3, maxHz: 500 }), 1000 / RAZER_MAX_HZ);
   assert.equal(razerMinFrameGapMs('H0000'), null);
+});
+
+test('restore powers off a lamp captured with onOff: 0 and skips razer-disable for solid mode', () => {
+  const offPerLed = lanRestoreOperations('192.168.1.34', {
+    onOff: 0, brightness: 50, color: { r: 255, g: 0, b: 0 }, colorTemInKelvin: 0
+  });
+  assert.deepEqual(offPerLed.map(op => op.action), ['razer-disable', 'turn']);
+  assert.equal(offPerLed[1].on, false);
+
+  const solidRestore = lanRestoreOperations('192.168.1.34', {
+    onOff: 1, brightness: 80, color: { r: 10, g: 20, b: 30 }, colorTemInKelvin: 0
+  }, { includeRazerDisable: false });
+  assert.equal(solidRestore.length, 1);
+  assert.equal(solidRestore[0].action, 'colorwc');
+  assert.equal(solidRestore[0].color, '#0a141e');
+});
+
+test('IPv4 and subnet validators accept valid inputs and reject malformed ones', () => {
+  assert.equal(assertIpv4('192.168.1.34'), '192.168.1.34');
+  assert.throws(() => assertIpv4('192.168.1.999'), /Invalid IP address/);
+  assert.throws(() => assertIpv4('../foo'), /Invalid IP address/);
+  assert.throws(() => assertIpv4('localhost'), /Invalid IP address/);
+
+  assert.equal(assertSubnetPrefix('192.168.1'), '192.168.1');
+  assert.throws(() => assertSubnetPrefix('192.168.1.0'), /Invalid --subnet/);
+  assert.throws(() => assertSubnetPrefix('not-a-subnet'), /Invalid --subnet/);
 });

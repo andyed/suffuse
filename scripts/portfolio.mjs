@@ -48,7 +48,12 @@ export function priors(entry) {
 
   const razerVotes = [];
   if (entry.ourHardware?.razer?.pixels) {
-    razerVotes.push({ source: 'hardware', pixels: entry.ourHardware.razer.pixels, note: entry.ourHardware.razer.verified });
+    razerVotes.push({
+      source: 'hardware',
+      pixels: entry.ourHardware.razer.pixels,
+      verified: Boolean(entry.ourHardware.razer.verified),
+      note: entry.ourHardware.razer.verified || entry.ourHardware.razer.note || null
+    });
   }
   if (entry.signalrgb?.supportRazer) {
     // A subdivided fixture carries its count as totalLeds and a ledCount of 0 (H6047: 20, H6056: 6).
@@ -57,8 +62,9 @@ export function priors(entry) {
   if (entry.govee?.supportRazer) {
     razerVotes.push({ source: 'govee-product-db', pixels: null });
   }
+  const hardwareVerified = razerVotes[0]?.source === 'hardware' && razerVotes[0].verified;
   out.razer = razerVotes.length
-    ? { status: razerVotes[0].source === 'hardware' ? 'verified' : 'corroborated', votes: razerVotes }
+    ? { status: hardwareVerified ? 'verified' : 'corroborated', votes: razerVotes }
     : { status: 'unknown', votes: [] }; // mined negatives do not exist; see header
 
   out.lanApi = entry.lanApi?.supported || entry.quirks?.lanApiCapable

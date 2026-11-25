@@ -24,15 +24,15 @@ CLAUDE_BIN="${CLAUDE_BIN:-claude}"
 
 if [ -z "$SCENARIO_ID" ]; then
   echo "usage: run.sh <scenario-id> [--local]" >&2
-  node -e "const s=require('$HERE/scenarios.json'); s.scenarios.forEach(x=>console.log('  '+x.id))" >&2
+  node -e 'const s=require(process.argv[1]); s.scenarios.forEach(x=>console.log("  "+x.id));' "$HERE/scenarios.json" >&2
   exit 2
 fi
 
-PROMPT="$(node -e "
-  const s = require('$HERE/scenarios.json').scenarios.find(x => x.id === '$SCENARIO_ID');
-  if (!s) { console.error('unknown scenario: $SCENARIO_ID'); process.exit(2); }
+PROMPT="$(node -e '
+  const s = require(process.argv[1]).scenarios.find(x => x.id === process.argv[2]);
+  if (!s) { console.error("unknown scenario: " + process.argv[2]); process.exit(2); }
   process.stdout.write(s.prompt);
-")"
+' "$HERE/scenarios.json" "$SCENARIO_ID")"
 
 STAMP="$(date +%Y%m%d-%H%M%S)"
 RUN_DIR="$HERE/runs/$STAMP-$SCENARIO_ID"
@@ -47,7 +47,7 @@ echo "results  : $RUN_DIR"
 # ── Cold checkout ───────────────────────────────────────────────────────────
 if [ "$MODE" = "--local" ]; then
   echo "checkout : LOCAL working tree (not a cold clone)"
-  git -C "$REPO_ROOT" archive HEAD | tar -x -C "$WORK"
+  (cd "$REPO_ROOT" && git ls-files -z --cached --others --exclude-standard | tar --null -T - -cf -) | tar -xf - -C "$WORK"
 else
   git clone --depth 1 "$REPO_URL" "$WORK/suffuse" >/dev/null 2>&1
   WORK="$WORK/suffuse"

@@ -285,7 +285,10 @@ def score_chase(frames, fps, sync, origin_ms, steps, fixture, leds, rois, result
                 zonemap.append({"index": ev["index"], "x": round(point[0], 1),
                                 "y": round(point[1], 1)})
         bins = bin_along_axis(frames[fi], roi, roi["project"], min(leds, 12))
-        lum = np.nanmean(bins, axis=1)
+        valid = ~np.isnan(bins[:, 0])
+        lum = np.full(len(bins), np.nan)
+        if valid.any():
+            lum[valid] = bins[valid].mean(axis=1)
         if np.all(np.isnan(lum)):
             continue
         positions.append((ev["index"], int(np.nanargmax(lum))))
@@ -356,10 +359,6 @@ def main():
     workdir = tempfile.mkdtemp(prefix="suffuse-verify-")
     try:
         frames = extract_frames(args.video, args.fps, workdir)
-    finally:
-        pass  # frames are in memory; workdir cleaned below
-
-    try:
         sync, _ = find_clapper(frames, args.fps, tl["clapper"]["pulses"],
                                tl["clapper"]["periodMs"])
         if sync is None:

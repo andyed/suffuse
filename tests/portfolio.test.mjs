@@ -43,14 +43,28 @@ test('a measured count outranks a mined one that renders (H6056: 6 stretches, 12
   assert.equal(p.razer.votes[0].pixels, 12);
   // The mined vote stays visible beside it, as the total across subdevices, not a 0.
   assert.deepEqual(p.razer.votes.find((v) => v.source === 'signalrgb'), { source: 'signalrgb', pixels: 6 });
-  // Promoted on a differenced one-hot walk that counted all 12 positions. The cap is
-  // from a camera stop-test; no sustained rate is claimed without an eye-watched stop.
+  // Promoted on a differenced one-hot walk that counted all 12 positions. maxHz 40 is
+  // the lower figure (not a measured ceiling); no sustained rate is claimed without an eye-watched stop.
   assert.equal(RAZER_PROFILES.H6056.pixels, 12);
   assert.equal(RAZER_PROFILES.H6056.verified, true);
   assert.equal(RAZER_PROFILES.H6056.frameHz, null);
   assert.equal(RAZER_PROFILES.H6056.maxHz, 40);
   assert.equal(entry.ourHardware.razer.maxHz, 40);
   assert.ok(entry.ourHardware.razer.rateVerified);
+});
+
+test('H610A eye-checked 24 slots stay corroborated until a one-hot discrete chase runs', async () => {
+  const entry = await portfolioEntry('H610A');
+  assert.equal(entry.govee.supportRazer, false);
+  assert.equal(entry.signalrgb.supportRazer, false);
+  const p = priors(entry);
+  assert.equal(p.razer.status, 'corroborated');
+  assert.equal(p.razer.votes[0].source, 'hardware');
+  assert.equal(p.razer.votes[0].pixels, 24);
+  assert.equal(RAZER_PROFILES.H610A.pixels, 24);
+  assert.equal(RAZER_PROFILES.H610A.verified, false);
+  assert.equal(RAZER_PROFILES.H610A.frameHz, null);
+  assert.equal(RAZER_PROFILES.H610A.maxHz, 20);
 });
 
 test('mined negatives read as unknown, never unsupported (H612B rule)', async () => {

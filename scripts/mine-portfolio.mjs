@@ -79,20 +79,28 @@ const entry = (sku) => {
 };
 
 // ── 1. Govee's own product DB ─────────────────────────────────────────────────────────
+// Parsed strictly as text — never eval/Function on external cloned repositories.
 {
-    let src = fs.readFileSync(
+    const src = fs.readFileSync(
         path.join(repoPath('goveeProducts'), 'govee-products.test.js'), 'utf8');
-    src = src.replace(/^export\s+(const|default)\s*/m, 'const __x = ')
-        .replace(/export\s*\{[^}]*\};?/g, '');
-    const data = new Function(`return (${src.slice(src.indexOf('{'), src.lastIndexOf('}') + 1)})`)();
-    for (const [sku, d] of Object.entries(data)) {
-        if (!/^H[0-9A-Z]{4}$/i.test(sku)) continue;
-        const e = entry(sku);
-        e.productName = d.productName || null;
+    const re = /["']?(H[0-9A-Z]{4})["']?\s*:\s*\{([^{}]*)\}/g;
+    const strField = (body, key) => {
+        const match = body.match(new RegExp(`["']?${key}["']?\\s*:\\s*("([^"\\\\]*(?:\\\\.[^"\\\\]*)*)"|'([^'\\\\]*(?:\\\\.[^'\\\\]*)*)')`));
+        return match ? (match[2] ?? match[3] ?? null) : null;
+    };
+    const boolField = (body, key) => {
+        const match = body.match(new RegExp(`["']?${key}["']?\\s*:\\s*(true|false|1|0)\\b`));
+        return match ? (match[1] === 'true' || match[1] === '1') : false;
+    };
+    let m;
+    while ((m = re.exec(src))) {
+        const e = entry(m[1]);
+        const body = m[2];
+        e.productName = strField(body, 'productName');
         e.govee = {
-            supportRazer: !!d.supportRazer,
-            supportFeast: !!d.supportFeast,
-            supportMusicalFeast: !!d.supportMusicalFeast
+            supportRazer: boolField(body, 'supportRazer'),
+            supportFeast: boolField(body, 'supportFeast'),
+            supportMusicalFeast: boolField(body, 'supportMusicalFeast')
         };
     }
 }
@@ -189,7 +197,12 @@ const HARDWARE = {
     H6056: { razer: { pixels: 12, blend: 'discrete', frameHz: null, maxHz: 40,
         rateVerified: '2026-11-11 — maxHz 40 is the lower figure, not a measured ceiling. A first camera stop-test, one run per rate, read 60 Hz as settling 0.3 s later than 30 and 40; repeated runs the same day did not bear that out (medians 0.41 s at 40 Hz and 0.39 s at 60 over 8 and 10 runs through one transport), and showed the settle time is erratic at every rate, 0.13 to 1.43 s. Unexplained. No eye-watched stop.',
         orientation: 'two bars, 6 slots each: indices 0-5 on one bar, 6-11 on the other, outer end to inner end on both as mounted on the test desk',
-        verified: '2026-11-11 — one-hot walk at count=12 by webcam (Wi-Fi fw 1.00.16, mode byte 0x01, 12 Hz), each slot differenced against a baseline frame taken just before it: every slot lit exactly one bar, slots 0-5 stepped across one bar and 6-11 across the other in six distinct, ordered positions each (references/device-evidence.md). At count=6 (the mined SignalRGB total) the bars render, each colour stretched over two segments; at count=24 they go dark. No chromaGamma measurement.' } }
+        verified: '2026-11-11 — one-hot walk at count=12 by webcam (Wi-Fi fw 1.00.16, mode byte 0x01, 12 Hz), each slot differenced against a baseline frame taken just before it: every slot lit exactly one bar, slots 0-5 stepped across one bar and 6-11 across the other in six distinct, ordered positions each (references/device-evidence.md). At count=6 (the mined SignalRGB total) the bars render, each colour stretched over two segments; at count=24 they go dark. No chromaGamma measurement.' } },
+    // Glide Lively Wall Light — both govee.supportRazer and signalrgb.supportRazer are false,
+    // yet 24 slots rendered 24 clean alternating red/blue blocks in govee-lights-app (2026-11-12,
+    // Wi-Fi fw 2.06.02). Kept verified: false until a one-hot discrete chase and rate stop-test run.
+    H610A: { razer: { pixels: 24, blend: 'discrete', frameHz: null, maxHz: 20, verified: false,
+        note: '2026-11-12 — Wi-Fi fw 2.06.02, alternating red/blue one per slot showed 24 clean blocks in govee-lights-app (matching SignalRGB ledCount 24 despite govee.supportRazer: false and signalrgb.supportRazer: false). Not yet one-hot discrete-chase verified or rate-probed; maxHz held at 20 Hz per qualification contract.' } }
 };
 for (const [sku, hw] of Object.entries(HARDWARE)) entry(sku).ourHardware = hw;
 

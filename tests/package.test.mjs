@@ -171,3 +171,19 @@ test('MCP surface registers focused tools and keeps writes disabled by default',
   if (prior === undefined) delete process.env.GOVEE_MCP_ALLOW_WRITES;
   else process.env.GOVEE_MCP_ALLOW_WRITES = prior;
 });
+
+test('CLIs accept --help and reject malformed numeric or IP arguments', async () => {
+  const goveeHelp = await execFileAsync(process.execPath, ['scripts/govee.mjs', '--help'], { cwd: root });
+  assert.match(goveeHelp.stdout, /Usage:/);
+
+  const manageHelp = await execFileAsync(process.execPath, ['scripts/manage.mjs', '--help'], { cwd: root });
+  assert.match(manageHelp.stdout, /Usage:/);
+
+  await assert.rejects(execFileAsync(process.execPath, [
+    'scripts/govee.mjs', 'lan', 'release', '--ip', 'not-an-ip', '--confirm-write'
+  ], { cwd: root }), error => /invalid-arguments/.test(error.stderr));
+
+  await assert.rejects(execFileAsync(process.execPath, [
+    'scripts/govee.mjs', 'lan', 'scan', '--timeout', 'abc'
+  ], { cwd: root }), error => /invalid-arguments/.test(error.stderr));
+});

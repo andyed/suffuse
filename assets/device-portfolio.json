@@ -1659,6 +1659,16 @@
     "lanApiCapable": true,
     "bleOnly": false,
     "avoidPlatformApi": false
+   },
+   "ourHardware": {
+    "razer": {
+     "pixels": 24,
+     "blend": "discrete",
+     "frameHz": null,
+     "maxHz": 20,
+     "verified": false,
+     "note": "2026-11-12 — Wi-Fi fw 2.06.02, alternating red/blue one per slot showed 24 clean blocks in govee-lights-app (matching SignalRGB ledCount 24 despite govee.supportRazer: false and signalrgb.supportRazer: false). Not yet one-hot discrete-chase verified or rate-probed; maxHz held at 20 Hz per qualification contract."
+    }
    }
   },
   "H610B": {

@@ -79,7 +79,7 @@ function parseArgs(argv) {
       continue;
     }
     const key = token.slice(2);
-    if (['confirm-write', 'confirm-segments', 'show-identifiers', 'hand-over'].includes(key)) {
+    if (['confirm-write', 'confirm-segments', 'show-identifiers', 'hand-over', 'help', 'skip-initial'].includes(key)) {
       args[key] = true;
       continue;
     }
@@ -89,6 +89,24 @@ function parseArgs(argv) {
     index += 1;
   }
   return args;
+}
+
+function parsePositiveNumber(value, flag) {
+  if (value === undefined) return undefined;
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    throw new GoveeSkillError(`${flag} must be a positive number`, 'invalid-arguments');
+  }
+  return parsed;
+}
+
+function parseNonNegativeNumber(value, flag) {
+  if (value === undefined) return undefined;
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed) || parsed < 0) {
+    throw new GoveeSkillError(`${flag} must be a non-negative number`, 'invalid-arguments');
+  }
+  return parsed;
 }
 
 async function loadJson(path, label) {
@@ -659,7 +677,7 @@ async function lanCommand(args) {
 
   if (sub === 'scan') {
     const devices = await lan.lanScan({
-      timeoutMs: args.timeout ? Number(args.timeout) : undefined,
+      timeoutMs: parsePositiveNumber(args.timeout, '--timeout'),
       subnet: args.subnet ?? null
     });
     printJson({
@@ -687,6 +705,7 @@ async function lanCommand(args) {
 
   if (sub === 'release') {
     if (!args.ip) throw new GoveeSkillError('lan release requires --ip', 'invalid-arguments');
+    lan.assertIpv4(args.ip, '--ip');
     if (!args['confirm-write']) throw new GoveeSkillError('lan release requires --confirm-write', 'write-not-confirmed');
     const hold = await lan.releaseHold(args.ip);
     printJson({ released: true, ip: args.ip, hadHold: !!hold });
@@ -696,7 +715,10 @@ async function lanCommand(args) {
   if (sub === 'hold-loop') {
     // Internal: the detached keepalive spawned by `lan paint`. Not for direct use.
     const colors = JSON.parse(Buffer.from(args.frame, 'base64').toString('utf8'));
-    await lan.runHoldLoop(args.ip, colors, Number(args.ttl));
+    await lan.runHoldLoop(args.ip, colors, Number(args.ttl), {
+      label: args.label ?? null,
+      skipInitialPaint: args['skip-initial'] === true
+    });
     return;
   }
 
@@ -715,7 +737,7 @@ async function lanPaint(args, lan) {
   // Resolve the device: explicit --ip, or a LAN scan matched on the score's target
   // sku. The LAN has no device names — that's a cloud concept — so an ambiguous
   // room (two lamps, same SKU) must be pinned by --ip rather than guessed at.
-  let ip = args.ip ?? null;
+  let ip = args.ip ? lan.assertIpv4(args.ip, '--ip') : null;
   let sku = score.target?.sku ?? null;
   if (!ip) {
     const devices = (await lan.lanScan({})).filter(device => !sku || device.sku === sku);
@@ -731,13 +753,16 @@ async function lanPaint(args, lan) {
   }
 
   const profile = lan.razerProfile(sku);
-  const holdSeconds = lan.clampHoldSeconds(args['hold-seconds'] ? Number(args['hold-seconds']) : undefined);
+  const holdSeconds = lan.clampHoldSeconds(parseNonNegativeNumber(args['hold-seconds'], '--hold-seconds'));
 
-  // Compile: bands → per-LED for profiled fixtures, solid → documented colorwc.
+  // Compile: power:off → turn off; bands → per-LED for profiled fixtures; solid → documented colorwc.
   const warnings = [];
   let mode;
   let pixels = null;
-  if (score.look.kind === 'gradient') {
+  if (score.power === 'off') {
+    mode = 'lan-power-off';
+    warnings.push('power is off; look and brightness operations were skipped.');
+  } else if (score.look.kind === 'gradient') {
     if (!profile) {
       throw new GoveeSkillError(
         `No verified per-LED profile for sku ${sku ?? '(unknown)'}; a wrong pixel count fails with no error (nothing, one flat colour, or a stretched look), so Suffuse refuses to guess. Use a solid look, or the cloud path.`,
@@ -759,6 +784,7 @@ async function lanPaint(args, lan) {
   const plan = {
     executionMode: mode,
     target: { sku, ip },
+    power: score.power ?? 'unchanged',
     requestedLook: score.look,
     pixels: pixels ? pixels.length : null,
     chromaGamma: mode === 'lan-per-led' ? (profile.chromaGamma ?? null) : null,
@@ -799,7 +825,10 @@ async function lanPaint(args, lan) {
   // capture→restore mapping (CCT-mode trap included) lives in lanRestoreOperations.
   const read = await lan.lanDevStatusRead(ip);
   const captured = read.state;
-  const restoreOperations = captured ? lan.lanRestoreOperations(ip, captured) : [];
+  const restoreOperations = captured
+    ? lan.lanRestoreOperations(ip, captured, { includeRazerDisable: mode === 'lan-per-led' })
+    : (mode === 'lan-per-led' ? lan.lanRestoreOperations(ip, null, { includeRazerDisable: true }) : []);
+  const hasStateRestore = restoreOperations.some(op => op.action === 'colorwc' || op.action === 'turn');
   appendEvidence(evidence, {
     kind: 'query',
     status: captured ? 'captured' : 'unavailable',
@@ -816,12 +845,12 @@ async function lanPaint(args, lan) {
   });
   const restoreCoverage = {
     mode: 'capture',
-    complete: mode === 'lan-solid' && restoreOperations.length > 1,
+    complete: mode !== 'lan-per-led' && hasStateRestore,
     warning: !captured
       ? `devStatus did not answer ${read.asks} ask(s) before the write; restoration will fall back to releasing the device to its own effects.`
-      : mode === 'lan-per-led' && restoreOperations.length > 1
+      : mode === 'lan-per-led' && hasStateRestore
         ? 'devStatus reflects the whole-device state only; any prior per-LED look is not queryable and cannot be restored.'
-        : restoreOperations.length > 1
+        : hasStateRestore
           ? null
           : 'The device reported black RGB with no colour temperature; its prior colour is unknown and will not be replayed.'
   };
@@ -829,8 +858,8 @@ async function lanPaint(args, lan) {
 
   // A live hold on this lamp is a look someone asked to keep. A new per-LED look
   // replaces it (its keepalive must stop, or it repaints the old frame over this
-  // one). A solid replaces it only on --hand-over; otherwise lanSetColor refuses.
-  // Either way there is no restore pass between the two looks.
+  // one). A solid or power-off replaces it only on --hand-over; otherwise
+  // lanSetColor refuses. Either way there is no restore pass between the two looks.
   const outcomes = [];
   let handedOver = null;
   try {
@@ -839,17 +868,44 @@ async function lanPaint(args, lan) {
       handedOver = await lan.takeOverHold(ip);
       if (handedOver) outcomes.push({ action: 'hold-handed-over', ok: true });
     }
-    if (mode === 'lan-per-led') {
+    if (mode === 'lan-power-off') {
+      if (hold && Date.now() < hold.expiresAt && !handedOver) {
+        throw new GoveeSkillError(
+          `Device ${ip} is held by a per-LED look until ${new Date(hold.expiresAt).toISOString()}; release the hold first or pass --hand-over.`,
+          'device-held'
+        );
+      }
+      if (handedOver) {
+        await lan.lanRazerDisable(ip);
+        outcomes.push({ action: 'razer-disable', ok: true });
+      }
+      await lan.lanSetPower(ip, false);
+    } else if (mode === 'lan-per-led') {
+      // Honour power:on and look.brightness with a command gap before razer enable:
+      // back-to-back turn/brightness/enable bursts drop enable (bench 2026-11-11).
+      if (score.power === 'on') {
+        await lan.lanSetPower(ip, true);
+        outcomes.push({ action: 'turn:on', ok: true });
+        await wait(250);
+      }
+      if (score.look.brightness !== undefined) {
+        await lan.lanSetBrightness(ip, score.look.brightness);
+        outcomes.push({ action: 'brightness', ok: true });
+        await wait(200);
+      }
       await lan.lanPaintPixels(ip, pixels);
       if (holdSeconds > 0) {
         const { spawn } = await import('node:child_process');
         const self = fileURLToPath(import.meta.url);
-        const child = spawn(process.execPath, [
+        const childArgs = [
           self, 'lan', 'hold-loop',
           '--ip', ip,
           '--frame', Buffer.from(JSON.stringify(pixels)).toString('base64'),
-          '--ttl', String(holdSeconds)
-        ], { detached: true, stdio: 'ignore' });
+          '--ttl', String(holdSeconds),
+          '--skip-initial'
+        ];
+        if (score.name) childArgs.push('--label', score.name);
+        const child = spawn(process.execPath, childArgs, { detached: true, stdio: 'ignore' });
         child.unref();
         await lan.writeHold(ip, { pid: child.pid, expiresAt: Date.now() + holdSeconds * 1000, label: score.name });
       } else {
@@ -861,13 +917,18 @@ async function lanPaint(args, lan) {
         await lan.lanRazerDisable(ip);
         outcomes.push({ action: 'razer-disable', ok: true });
       }
+      if (score.power === 'on') {
+        await lan.lanSetPower(ip, true);
+        outcomes.push({ action: 'turn:on', ok: true });
+        await wait(250);
+      }
       await lan.lanSetColor(ip, score.look.color, {
         brightness: score.look.brightness ?? null
       });
     }
   } catch (error) {
     recordOutcomes(evidence, [...outcomes, {
-      action: mode === 'lan-per-led' ? 'razer-paint' : 'colorwc',
+      action: mode === 'lan-per-led' ? 'razer-paint' : mode === 'lan-power-off' ? 'turn:off' : 'colorwc',
       ok: false,
       code: error.code ?? 'lan-write-failed',
       message: error.message
@@ -887,7 +948,7 @@ async function lanPaint(args, lan) {
   }
 
   recordOutcomes(evidence, [...outcomes, {
-    action: mode === 'lan-per-led' ? 'razer-paint' : 'colorwc',
+    action: mode === 'lan-per-led' ? 'razer-paint' : mode === 'lan-power-off' ? 'turn:off' : 'colorwc',
     ok: true
   }], { transport: 'lan', source: 'govee-lan' });
   recordAppearanceBoundary(evidence);
@@ -933,7 +994,7 @@ async function bleCommand(args) {
   try {
     if (sub === 'scan') {
       const devices = await ble.bleScanSummaries({
-        timeoutMs: args.timeout ? Number(args.timeout) : undefined
+        timeoutMs: parsePositiveNumber(args.timeout, '--timeout')
       });
       printJson({
         devices,
@@ -981,7 +1042,7 @@ async function bleSetCommand(args, ble) {
   const peripheral = await ble.bleResolve({
     id: args.id ?? null,
     name: args.name ?? null,
-    timeoutMs: args.timeout ? Number(args.timeout) : undefined
+    timeoutMs: parsePositiveNumber(args.timeout, '--timeout')
   });
   const summary = ble.peripheralSummary(peripheral);
   plan.target = summary;
@@ -1109,6 +1170,9 @@ async function restoreLan(receipt, lan) {
     if (operation.action === 'razer-disable') {
       await lan.releaseHold(operation.ip);
       outcomes.push({ action: 'razer-disable', ip: operation.ip, sent: true });
+    } else if (operation.action === 'turn') {
+      await lan.lanSetPower(operation.ip, !!operation.on);
+      outcomes.push({ action: 'turn', ip: operation.ip, on: !!operation.on, sent: true });
     } else if (operation.action === 'colorwc') {
       await lan.lanSetColor(operation.ip, operation.color ?? null, {
         brightness: operation.brightness,
@@ -1131,7 +1195,7 @@ async function restoreLan(receipt, lan) {
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   const command = args._[0];
-  if (!command || ['help', '-h'].includes(command)) {
+  if (args.help || !command || ['help', '-h'].includes(command)) {
     process.stdout.write(`${usage()}\n`);
     return;
   }

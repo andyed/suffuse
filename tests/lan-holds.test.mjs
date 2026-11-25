@@ -116,3 +116,18 @@ test('releaseHold stops the keepalive and waits for it before the disable', asyn
   assert.equal(outcome?.signal, 'SIGTERM');
   assert.equal(await readHold(ip), null);
 });
+
+test('runHoldLoop preserves its label and respects skipInitialPaint', async () => {
+  const { runHoldLoop } = await import('../scripts/lan.mjs');
+  const ip = '127.0.0.1';
+  const loop = runHoldLoop(ip, [[1, 2, 3]], 0.25, {
+    periodMs: 200,
+    label: 'Dusk gradient',
+    skipInitialPaint: true
+  });
+  await new Promise(resolve => setTimeout(resolve, 40));
+  const hold = await readHold(ip);
+  assert.equal(hold?.label, 'Dusk gradient');
+  await loop;
+  assert.equal(await readHold(ip), null);
+});

@@ -69,7 +69,7 @@ function parseFixtures(spec) {
   return spec.split(',').map((s) => {
     const [ip, n] = s.split(':');
     const leds = Number(n);
-    if (!ip || !Number.isFinite(leds) || leds < 1) throw new Error(`bad fixture "${s}"`);
+    if (!ip || !Number.isInteger(leds) || leds < 1 || leds > 255) throw new Error(`bad fixture "${s}"`);
     // The count is not cosmetic: a device given the wrong LED count ignores the frame
     // entirely, which looks exactly like an unsupported device.
     return { ip, leds };
@@ -82,11 +82,12 @@ const holdMs = Number(arg('hold', 4000));
 
 assertRazerEncoderSane();
 
-// Refuse fixtures another Suffuse session is holding — the hold file is the
-// contention lock, and a driver that ignored it would be the second writer.
+// Refuse fixtures another Suffuse session is actively holding — the hold file is the
+// contention lock, and a driver that ignored it would be the second writer. Ignore
+// expired hold files left behind by a crashed keepalive.
 const holds = await listHolds();
 for (const f of fixtures) {
-  const active = holds.find((h) => h.ip === f.ip);
+  const active = holds.find((h) => h.ip === f.ip && Date.now() < Number(h.expiresAt));
   if (active) {
     throw new Error(`${f.ip} has an active Suffuse hold (pid ${active.pid}). Release it first.`);
   }

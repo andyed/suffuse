@@ -30,8 +30,9 @@
 //    flattens a live per-LED look (measured — last writer wins). While a hold
 //    is active this module refuses colorwc to the same device.
 
+import { randomUUID } from 'node:crypto';
 import dgram from 'node:dgram';
-import { readFile, writeFile, mkdir, rm, readdir } from 'node:fs/promises';
+import { readFile, writeFile, mkdir, rm, readdir, rename, chmod, unlink } from 'node:fs/promises';
 import { homedir, networkInterfaces } from 'node:os';
 import { join } from 'node:path';
 import { GoveeSkillError, rgbInteger } from './core.mjs';
@@ -142,7 +143,14 @@ export const RAZER_PROFILES = Object.freeze({
   // 0.41 s at 40 Hz, 0.39 s at 60) and showed the settle time is erratic at every rate,
   // 0.13 to 1.43 s, unexplained. No eye-watched stop, so frameHz stays null.
   // chromaGamma unmeasured.
-  H6056: Object.freeze({ pixels: 12, blend: 'discrete', verified: true, frameHz: null, maxHz: 40, chromaGamma: null })
+  H6056: Object.freeze({ pixels: 12, blend: 'discrete', verified: true, frameHz: null, maxHz: 40, chromaGamma: null }),
+  // Glide Lively Wall Light — 24 px, eye-checked 2026-11-12 (Wi-Fi fw 2.06.02):
+  // alternating red/blue one per slot showed 24 clean blocks in govee-lights-app,
+  // matching SignalRGB's ledCount 24 despite both govee.supportRazer and
+  // signalrgb.supportRazer being false (extending the H612B rule). Kept verified: false
+  // until a one-hot discrete chase confirms every position individually, and held at
+  // maxHz 20 per the qualification contract (references/device-portfolio.md) until rate-probed.
+  H610A: Object.freeze({ pixels: 24, blend: 'discrete', verified: false, frameHz: null, maxHz: 20, chromaGamma: null })
 });
 
 export function razerProfile(sku) {
@@ -316,22 +324,50 @@ export function bandsToPixels(bands, pixels) {
 
 // ── Sockets ─────────────────────────────────────────────────────────────────
 
+const isOctet = part => /^(?:0|[1-9]\d{0,2})$/.test(part) && Number(part) <= 255;
+
+export function assertIpv4(ip, label = 'IP address') {
+  const value = String(ip ?? '').trim();
+  const parts = value.split('.');
+  if (parts.length !== 4 || !parts.every(isOctet)) {
+    throw new GoveeSkillError(`Invalid ${label}: ${value || '(empty)'}`, 'invalid-arguments');
+  }
+  return value;
+}
+
+export function assertSubnetPrefix(subnet) {
+  const value = String(subnet ?? '').trim();
+  const parts = value.split('.');
+  if (parts.length !== 3 || !parts.every(isOctet)) {
+    throw new GoveeSkillError(`Invalid --subnet prefix (expected A.B.C): ${value || '(empty)'}`, 'invalid-arguments');
+  }
+  return value;
+}
+
 function sendJson(socket, ip, port, message) {
   // Trailing NUL matches the reference implementations; devices tolerate its
   // absence on documented commands, but the razer parser is not documented and
   // the byte is free.
   const buffer = Buffer.concat([Buffer.from(JSON.stringify(message), 'utf8'), Buffer.from([0])]);
-  socket.send(buffer, port, ip);
+  // Pass a callback so transient UDP errors (e.g. ENETUNREACH during a /24 sweep)
+  // do not turn into unhandled socket 'error' crashes.
+  socket.send(buffer, port, ip, () => {});
 }
 
 /** Fire-and-forget socket for writes. Works even when another local controller
  * owns the reply port, because no reply ever comes back on this channel. */
 async function openSendSocket() {
   const socket = dgram.createSocket({ type: 'udp4' });
-  await new Promise((resolve, reject) => {
-    socket.once('error', reject);
-    socket.bind(0, resolve);
-  });
+  try {
+    await new Promise((resolve, reject) => {
+      socket.once('error', reject);
+      socket.bind(0, resolve);
+    });
+  } catch (error) {
+    socket.close();
+    throw error;
+  }
+  socket.on('error', () => {});
   return socket;
 }
 
@@ -358,6 +394,7 @@ async function openReplySocket(replyPort = REPLY_PORT) {
     }
     throw error;
   }
+  socket.on('error', () => {});
   return socket;
 }
 
@@ -459,7 +496,7 @@ export async function lanScan({
         if (commandPort !== scanPort) sendJson(socket, ip, commandPort, scan);
       }
     } else {
-      const base = subnet ?? localSubnet();
+      const base = subnet ? assertSubnetPrefix(subnet) : localSubnet();
       for (let host = 1; base && host <= 254; host++) {
         sendJson(socket, `${base}.${host}`, scanPort, scan);
         sendJson(socket, `${base}.${host}`, commandPort, scan);
@@ -575,29 +612,59 @@ export async function lanDevStatus(ip, options = {}) {
 
 // ── Writes ──────────────────────────────────────────────────────────────────
 
-export async function lanSetColor(ip, color, { brightness = null, colorTemInKelvin = 0 } = {}) {
-  await refuseIfHeld(ip);
+export async function lanSetPower(ip, on) {
+  const addr = assertIpv4(ip);
   const socket = await openSendSocket();
+  try {
+    sendJson(socket, addr, CMD_PORT, { msg: { cmd: 'turn', data: { value: on ? 1 : 0 } } });
+    await sleep(100);
+  } finally {
+    socket.close();
+  }
+}
+
+export async function lanSetBrightness(ip, brightness) {
+  const addr = assertIpv4(ip);
+  const value = Math.round(Number(brightness));
+  if (!Number.isFinite(value) || value < 0 || value > 100) {
+    throw new GoveeSkillError('LAN brightness must be an integer 0-100', 'invalid-arguments');
+  }
+  const socket = await openSendSocket();
+  try {
+    sendJson(socket, addr, CMD_PORT, { msg: { cmd: 'brightness', data: { value } } });
+    await sleep(100);
+  } finally {
+    socket.close();
+  }
+}
+
+export async function lanSetColor(ip, color, { brightness = null, colorTemInKelvin = 0 } = {}) {
+  const addr = assertIpv4(ip);
+  await refuseIfHeld(addr);
   // CCT mode: colorwc with a Kelvin value and zeroed RGB selects white-temperature
   // mode — the same wire shape the device itself reports from devStatus. A caller
   // passing kelvin > 0 may pass color null.
   const kelvin = Number.isFinite(colorTemInKelvin) && colorTemInKelvin > 0 ? Math.round(colorTemInKelvin) : 0;
   const value = kelvin > 0 && color == null ? 0 : rgbInteger(color);
-  sendJson(socket, ip, CMD_PORT, {
-    msg: {
-      cmd: 'colorwc',
-      data: {
-        color: { r: (value >> 16) & 0xff, g: (value >> 8) & 0xff, b: value & 0xff },
-        colorTemInKelvin: kelvin
+  const socket = await openSendSocket();
+  try {
+    sendJson(socket, addr, CMD_PORT, {
+      msg: {
+        cmd: 'colorwc',
+        data: {
+          color: { r: (value >> 16) & 0xff, g: (value >> 8) & 0xff, b: value & 0xff },
+          colorTemInKelvin: kelvin
+        }
       }
+    });
+    if (Number.isFinite(brightness)) {
+      await sleep(150); // stay far inside the documented channel's ~10-12 cmd/s drain
+      sendJson(socket, addr, CMD_PORT, { msg: { cmd: 'brightness', data: { value: Math.round(brightness) } } });
     }
-  });
-  if (Number.isFinite(brightness)) {
-    await sleep(150); // stay far inside the documented channel's ~10-12 cmd/s drain
-    sendJson(socket, ip, CMD_PORT, { msg: { cmd: 'brightness', data: { value: Math.round(brightness) } } });
+    await sleep(100);
+  } finally {
+    socket.close();
   }
-  await sleep(100);
-  socket.close();
 }
 
 /**
@@ -606,22 +673,29 @@ export async function lanSetColor(ip, color, { brightness = null, colorTemInKelv
  * TEMPERATURE mode reports its RGB as {0,0,0}, so naively restoring "the
  * captured colour" sends the lamp to BLACK instead of back to its Kelvin
  * white. Kelvin wins when present; an all-zero RGB with no Kelvin is treated
- * as unknown rather than replayed as black.
+ * as unknown rather than replayed as black. When the lamp was powered off
+ * (`onOff === 0`), restore powers it off without sending a colour write that
+ * would wake it back up.
  */
-export function lanRestoreOperations(ip, captured) {
-  const operations = [{ transport: 'lan', action: 'razer-disable', ip }];
+export function lanRestoreOperations(ip, captured, { includeRazerDisable = true } = {}) {
+  const operations = includeRazerDisable ? [{ transport: 'lan', action: 'razer-disable', ip }] : [];
   if (!captured) return operations;
+  if (captured.onOff === 0) {
+    operations.push({ transport: 'lan', action: 'turn', ip, on: false });
+    return operations;
+  }
   const brightness = Number.isFinite(captured.brightness) ? captured.brightness : null;
   const kelvin = Number(captured.colorTemInKelvin);
   const rgb = captured.color;
+  const clampByte = v => Math.max(0, Math.min(255, Math.round(Number(v ?? 0))));
   if (Number.isFinite(kelvin) && kelvin > 0) {
     operations.push({ transport: 'lan', action: 'colorwc', ip, color: null, colorTemInKelvin: kelvin, brightness });
-  } else if (rgb && ((rgb.r | 0) || (rgb.g | 0) || (rgb.b | 0))) {
+  } else if (rgb && (clampByte(rgb.r) || clampByte(rgb.g) || clampByte(rgb.b))) {
     operations.push({
       transport: 'lan',
       action: 'colorwc',
       ip,
-      color: `#${[rgb.r, rgb.g, rgb.b].map(v => Number(v ?? 0).toString(16).padStart(2, '0')).join('')}`,
+      color: `#${[rgb.r, rgb.g, rgb.b].map(v => clampByte(v).toString(16).padStart(2, '0')).join('')}`,
       brightness
     });
   }
@@ -631,21 +705,32 @@ export function lanRestoreOperations(ip, captured) {
 }
 
 export async function lanPaintPixels(ip, colors) {
+  const addr = assertIpv4(ip);
   assertRazerEncoderSane();
+  const enableFrame = encodeRazerEnable(true);
+  const pixelFrame = encodeRazerFrame(colors);
   const socket = await openSendSocket();
-  const wrap = pkt => ({ msg: { cmd: 'razer', data: { pt: pkt.toString('base64') } } });
-  sendJson(socket, ip, CMD_PORT, wrap(encodeRazerEnable(true)));
-  await sleep(150);
-  sendJson(socket, ip, CMD_PORT, wrap(encodeRazerFrame(colors)));
-  await sleep(100);
-  socket.close();
+  try {
+    const wrap = pkt => ({ msg: { cmd: 'razer', data: { pt: pkt.toString('base64') } } });
+    sendJson(socket, addr, CMD_PORT, wrap(enableFrame));
+    await sleep(150);
+    sendJson(socket, addr, CMD_PORT, wrap(pixelFrame));
+    await sleep(100);
+  } finally {
+    socket.close();
+  }
 }
 
 export async function lanRazerDisable(ip) {
+  const addr = assertIpv4(ip);
+  const disableFrame = encodeRazerEnable(false);
   const socket = await openSendSocket();
-  sendJson(socket, ip, CMD_PORT, { msg: { cmd: 'razer', data: { pt: encodeRazerEnable(false).toString('base64') } } });
-  await sleep(100);
-  socket.close();
+  try {
+    sendJson(socket, addr, CMD_PORT, { msg: { cmd: 'razer', data: { pt: disableFrame.toString('base64') } } });
+    await sleep(100);
+  } finally {
+    socket.close();
+  }
 }
 
 // ── Holds ───────────────────────────────────────────────────────────────────
@@ -687,8 +772,23 @@ async function refuseIfHeld(ip) {
 }
 
 export async function writeHold(ip, { pid, expiresAt, label = null }) {
-  await mkdir(holdsDir(), { recursive: true, mode: 0o700 });
-  await writeFile(holdPath(ip), `${JSON.stringify({ ip, pid, expiresAt, label }, null, 2)}\n`, { mode: 0o600 });
+  const addr = assertIpv4(ip);
+  const dir = holdsDir();
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  const target = holdPath(addr);
+  const body = `${JSON.stringify({ ip: addr, pid, expiresAt, label }, null, 2)}\n`;
+  // Atomic temp+rename so a concurrent readHold() never observes truncated JSON
+  // and mistakes a live hold for a released one.
+  const temporary = join(dir, `.${addr.replaceAll('.', '-')}.${process.pid}.${randomUUID()}.tmp`);
+  try {
+    await writeFile(temporary, body, { mode: 0o600, flag: 'wx' });
+    await chmod(temporary, 0o600);
+    await rename(temporary, target);
+    await chmod(target, 0o600);
+  } catch (error) {
+    await unlink(temporary).catch(() => {});
+    throw error;
+  }
 }
 
 /**
@@ -779,25 +879,37 @@ export async function listHolds() {
  * delete the newer hold and switch off the newer look. Only the owner hands
  * the lamp back.
  */
-export async function runHoldLoop(ip, colors, ttlSeconds, { periodMs = HOLD_PERIOD_MS } = {}) {
+export async function runHoldLoop(ip, colors, ttlSeconds, {
+  periodMs = HOLD_PERIOD_MS,
+  label = null,
+  skipInitialPaint = false
+} = {}) {
+  const addr = assertIpv4(ip);
   const expiresAt = Date.now() + clampHoldSeconds(ttlSeconds) * 1000;
-  await writeHold(ip, { pid: process.pid, expiresAt });
+  await writeHold(addr, { pid: process.pid, expiresAt, label });
   let superseded = false;
+  let first = true;
   try {
     while (Date.now() < expiresAt) {
-      const owner = holdOwner(await readHold(ip));
+      if (first && skipInitialPaint) {
+        first = false;
+        await sleep(Math.min(periodMs, Math.max(0, expiresAt - Date.now())));
+        if (Date.now() >= expiresAt) break;
+      }
+      first = false;
+      const owner = holdOwner(await readHold(addr));
       if (owner === 'none') return; // released externally; releaseHold sent the disable
       if (owner === 'other') {
         superseded = true;
         return;
       }
-      await lanPaintPixels(ip, colors);
+      await lanPaintPixels(addr, colors);
       await sleep(Math.min(periodMs, Math.max(0, expiresAt - Date.now())));
     }
   } finally {
-    if (!superseded && holdOwner(await readHold(ip)) !== 'other') {
-      await rm(holdPath(ip), { force: true });
-      await lanRazerDisable(ip);
+    if (!superseded && holdOwner(await readHold(addr)) !== 'other') {
+      await rm(holdPath(addr), { force: true });
+      await lanRazerDisable(addr);
     }
   }
 }

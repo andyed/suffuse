@@ -39,7 +39,9 @@
     "references/",
     "scripts/",
     "tests/fixtures/",
-    "verify/"
+    "verify/",
+    "!verify/__pycache__/",
+    "!verify/runs/"
   ],
   "engines": {
     "node": ">=20"
